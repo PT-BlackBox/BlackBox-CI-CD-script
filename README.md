@@ -1,366 +1,207 @@
-# blackbox-scan
+# blackbox-ci
 
-This tool is a command-line client for the [BlackBox](https://bbs.ptcloud.ru/) API, that can help to integrate Dynamic Application Security Testing (DAST) into a CI/CD pipeline.
+[Русская версия](README.ru.md)
 
-## Requirements
+Command-line client for [BlackBox](https://bbs.ptcloud.ru/). It runs DAST scans from a CI/CD pipeline, prints the results as JSON and fails the job if the site is not secure enough.
 
-[Python](https://www.python.org/) version 3.11 or above is required to run the tool. The use of [poetry](https://python-poetry.org/docs/) is recommended.
+- [How-to](docs/how-to.md): GitLab CI, scheduled scans, quality gate, scans with authentication
+- [Specifications](specs/INDEX.md): how the tool works inside
 
-To install required Python packages, run:
+## Installation
+
+The tool is a single binary without dependencies. Building it requires [Go](https://go.dev/) 1.23 or above, or Docker:
 
 ```shell
-poetry install
+make build                       # ./blackbox-ci for this machine
+make dist                        # dist/ for Linux, macOS and Windows
+docker build -t blackbox-ci .    # image for CI jobs
 ```
 
-## Usage
+## Supported BlackBox versions
 
-### Synopsis
+| Server | Scan ID for `--scan-uuid` | Checked on a real server |
+| ------ | ------------------------- | ------------------------ |
+| 3.1 and newer | UUID | results and reports |
+| 3.0 | number, e.g. `12` | no, only in tests |
+| 2.8 | number, e.g. `12` | results and reports |
 
-```
-  main.py [OPTIONS]
-```
+The version is detected automatically. The cloud and on-premise installations have the same API and differ only in `BLACKBOX_URL` and the token.
 
-### Options
-
-```
-Usage: main.py [OPTIONS]
-
-Options:                                                                      
-  --blackbox-url TEXT                                                         
-  --blackbox-api-token TEXT       [required]                                  
-  --target-url TEXT               Set url of scan target. Do not use with     
-                                  --target-file, --target-uuid.               
-  --target-file FILENAME          Set filename with target urls. Do not use   
-                                  with --target-url, --target-uuid.           
-  --target-uuid TEXT              Set uuid of scan target. Do not use with    
-                                  --target-url, --target-file.                
-  --group-uuid TEXT               Set group UUID for site                     
-  --ignore-ssl                    Skip verification of BlackBox API host      
-                                  certificate.                                
-  --auto-create                   Automatically create a site if a site with  
-                                  the target URL in the specified group was   
-                                  not found.                                  
-  --previous [wait|stop|fail]     What to do if the target is currently being 
-                                  scanned.                                    
-  --no-wait                       Do not wait until the started scan is       
-                                  finished.                                   
-  --shared-link                   Create shared link for scan.                
-  --scan-profile TEXT             Set scan profile UUID for new scan          
-  --auth-profile TEXT             Set authentication profile UUID for site.   
-                                  Cannot be used with --auth-data option. For
-                                  scanning without authentication specify
-                                  `RESET` in the option                       
-  --api-schema TEXT               Set API-schema UUID for site. For scanning  
-                                  without API-schema specify `RESET` in the   
-                                  option                                      
-  --fail-under-score FLOAT RANGE  Fail with exit code 3 if report scoring is  
-                                  less than given score (set "1" or do not set
-                                  to never fail).  [1<=x<=10]                 
-  --report-dir DIRECTORY          Set directory path for storing the generated
-                                  report file. If the option is used, the     
-                                  report will be saved in the specified       
-                                  directory. Cannot be used with --no-wait
-                                  option. To generate a report the scan must
-                                  be finished or stopped.
-  --report-template [html|nist|oud4|owasp|owasp_mobile|pcidss|sarif|sans]
-                                  Template shortname of the report to be
-                                  generated. Specifies file format for report
-                                  in --report-dir.
-  --report-locale [ru|en]         Localization of the report file to be
-                                  generated. Specifies file localization for
-                                  report in --report-dir.
-  --results-only                  Only get results of specified site. Last
-                                  scan results by default. Use --scan-uuid
-                                  option to get results of specific scan.
-  --scan-uuid, --scan-id TEXT     Set the scan UUID to get the results. Can be
-                                  used without --results-only option.
-  --auth-data FILENAME            Set path to file with authentication data.
-                                  If this option is used, a new authentication
-                                  profile with the data provided will be
-                                  created and used for new scan. Cannot be
-                                  used with --auth-profile option. It is
-                                  highly recommended to use environment
-                                  variables to store passwords, tokens and api
-                                  keys: AUTH_PASSWORD, AUTH_TOKEN,
-                                  AUTH_API_KEY_VALUE
-  --help                          Show this message and exit.
-```
-
-### Authorization data file
-
-The file with authentication data contains `KEY=VALUE` pairs in its lines. Keys are:
-
-- `TYPE` - Authentication type, one of `httpBasic` `htmlAutoForm`, `htmlFormBased`, `rawCookie`, `apiKey`, `bearer`.
-- `USERNAME` - Username which must be entered in the appropriate form field (its value)
-- `PASSWORD` - Password which must be entered in the appropriate form field (its value)
-- `FORM_URL` - Authorization page URL
-- `SUCCESS_STRING` - String for verifying authentication success
-- `FORM_X_PATH` - Xpath of a form in an HTML document
-- `USERNAME_FIELD` - Username field ID
-- `PASSWORD_FIELD` - Password field ID
-- `REGEXP_OF_SUCCESS` - Regexp for verifying authentication success
-- `SUBMIT_VALUE` - Submit button ID
-- `COOKIES` - Cookie strings separated by the `;` character
-- `SUCCESS_URL` - Address of successful sign-in page
-- `PLACE` - Defines the api key transfer place: `COOKIE`, `HEADER` or `QUERY`
-- `NAME` - Query parameter name for `QUERY` or header name for `COOKIE`, `HEADER`
-- `VALUE` - Value of the api key
-- `TOKEN` - Value of the Bearer token
-- `TEST_STRING` - String for verifying authentication success (`httpBasic`)
-
-#### httpBasic
-
-`TEST_STRING` is optional
-
-```
-TYPE=httpBasic
-USERNAME=username
-PASSWORD=password
-TEST_STRING=My profile
-```
-
-#### htmlAutoForm
-
-`SUCCESS_URL` is optional
-
-```
-TYPE=htmlAutoForm
-USERNAME=username
-PASSWORD=password
-FORM_URL=http://staging.example.com/login/
-SUCCESS_STRING=My profile
-SUCCESS_URL=http://staging.example.com/after_login/
-```
-
-#### htmlFormBased
-
-`SUBMIT_VALUE` and `SUCCESS_URL` are optional
-
-```
-TYPE=htmlFormBased
-FORM_URL=http://staging.example.com/login/
-FORM_X_PATH=.//form
-USERNAME_FIELD=login
-USERNAME=username
-PASSWORD_FIELD=pass
-PASSWORD=password
-REGEXP_OF_SUCCESS=Welcome to my site!
-SUBMIT_VALUE=Log in
-SUCCESS_URL=http://staging.example.com/after_login/
-```
-
-#### rawCookie
-
-```
-TYPE=rawCookie
-COOKIES=PHPSESSID=bnc3li5jhmebd50suf9a99u0u3;SOMECOOKIE=1a2b3c4;
-SUCCESS_URL=http://staging.example.com/after_login/
-REGEXP_OF_SUCCESS=Logout
-```
-
-#### apiKey
-
-`SUCCESS_STRING` is optional
-
-```
-TYPE=apiKey
-PLACE=HEADER
-NAME=X-Some-Header
-VALUE=some-token-value
-SUCCESS_URL=http://api.example.test:8000/auth/check
-SUCCESS_STRING=Access granted
-```
-
-#### bearer
-
-`SUCCESS_STRING` is optional
-
-```
-TYPE=bearer
-TOKEN=some-token-value
-SUCCESS_URL=http://api.example.test:8000/auth/check
-SUCCESS_STRING=Access granted
-```
-
-
-### Environment
-
-The following environment variables may be used instead of corresponding options:
-
-- `BLACKBOX_URL`/`--blackbox-url`
-- `BLACKBOX_API_TOKEN`/`--blackbox-api-token`
-- `TARGET_URL`/`--target-url`
-- `TARGET_UUID`/`--target-uuid`
-- `TARGET_FILE`/`--target-file`
-- `IGNORE_SSL`/`--ignore-ssl`
-- `SCAN_PROFILE`/`--scan-profile`
-- `GROUP_UUID`/`--group-uuid`
-- `AUTH_PROFILE`/`--auth-profile`
-- `API_SCHEMA`/`--api-schema`
-
-It is recommended that you use these environment variables instead of the corresponding keys in the file with authentication data:
-
-- `AUTH_PASSWORD`/ key `PASSWORD`
-- `AUTH_TOKEN`/ key `TOKEN`
-- `AUTH_API_KEY_VALUE`/ key `VALUE`
-
-## Example
+## Quick start
 
 ```shell
 export BLACKBOX_URL=https://bbs.ptcloud.ru/
-export BLACKBOX_API_TOKEN=D4OPXw7mXCWjHER0lE48PCr4UkcfD86AwOwnio9I1w3HsOSS3Hxo9xi82hoWOB5deVYMk3kedgh0f9yq
-export TARGET_URL=http://staging.example.com/
-export GROUP_UUID=ee2e5f90-c9ee-454e-a4db-123463d29851
+export BLACKBOX_API_TOKEN='<your API token>'
 
-python main.py --auto-create --previous=stop --report_dir=/path/to/report/dir
+blackbox-ci --target-url http://staging.example.com/ --auto-create --report-dir . > report.json
 ```
+
+The command waits for the end of the scan, which may take an hour or more. The report file is saved to the current directory.
+
+If the token has access to several user groups, choose one with `--group-uuid`.
+
+## Options
+
+```
+Usage: blackbox-ci [OPTIONS]
+
+Connection:
+  --blackbox-url URL          BlackBox server [env BLACKBOX_URL]
+                              (default "https://bbs.ptcloud.ru/")
+  --blackbox-api-token TOKEN  API token, required [env BLACKBOX_API_TOKEN]
+  --ignore-ssl                Skip verification of the server certificate [env IGNORE_SSL]
+
+Target, exactly one of:
+  --target-url URL            URL of the scan target [env TARGET_URL]
+  --target-file FILE          File with target URLs, one per line, "-" for stdin
+                              [env TARGET_FILE]
+  --target-uuid UUID          UUID of the scan target [env TARGET_UUID]
+
+Site:
+  --group-uuid UUID           Group of the site [env GROUP_UUID]
+  --auto-create               Create a site if the group has no site with the target URL
+  --scan-profile UUID         Scan profile for the new scan [env SCAN_PROFILE]
+  --auth-profile UUID|RESET   Authentication profile for the site, RESET to scan without
+                              authentication. Not allowed with --auth-data [env AUTH_PROFILE]
+  --auth-data FILE            File with authentication data, "-" for stdin. A new profile is
+                              created from it and used for the scan. Keep secrets in env
+                              variables: AUTH_PASSWORD, AUTH_TOKEN, AUTH_API_KEY_VALUE
+  --api-schema UUID|RESET     API schema for the site, RESET to scan without it [env API_SCHEMA]
+
+Scan:
+  --previous wait|stop|fail   What to do if the target is being scanned (default "fail")
+  --no-wait                   Do not wait until the scan is finished
+  --results-only              Do not scan, get results of the last scan
+  --scan-uuid, --scan-id ID   Do not scan, get results of this scan: UUID, or number on
+                              servers older than 3.1
+
+Result:
+  --fail-under-score N        Exit with code 3 if the score is less than N, 1 to 10
+  --vuln-status LIST          Print only vulnerabilities with these statuses, separated by
+                              commas: open, fixed, false_positive (default all)
+  --shared-link               Create a shared link to the scan
+  --report-dir DIR            Save a report file to this directory. The scan must be over,
+                              so it is not allowed with --no-wait
+  --report-template NAME      html, nist, oud4, owasp, owasp_mobile, pcidss, sarif or sans
+                              (default "html")
+  --report-locale ru|en       Language of the report file (default "ru")
+
+  --help                      Show this message
+
+Exit codes: 0 success, 1 scan or server error, 2 wrong options, 3 low score.
+```
+
+- An option wins over its environment variable. An empty value means "not set".
+- `--scan-profile`, `--auth-profile`, `--auth-data` and `--api-schema` change the settings of the site on the server, and they stay after the scan.
+- `--vuln-status` filters only `vulns` in the JSON report. The score, `--fail-under-score` and the report file come from the server as they are. Only `issue_groups` can have fixed vulnerabilities and false positives; the other groups are always `open`.
 
 ## Results
 
-When a scan finishes without an error, the tool returns exit code `0` and prints JSON-formatted report to `stdout`. A report may be passed for processing to a tool such as [jq](https://stedolan.github.io/jq/).
-
-Example output for `--target-url` option (reformatted for readability):
+The JSON report is printed to `stdout`, the log to `stderr`. With `--target-file` the report is an array with one item per target.
 
 ```json
 {
     "target_url": "http://staging.example.com/",
     "target_uuid": "ccb7de77-ff51-464d-bf25-7ebcfe0403d6",
     "url": "https://bbs.ptcloud.ru/sites/ccb7de77-ff51-464d-bf25-7ebcfe0403d6/scans/d1b06ccb-3d56-46e6-9826-b53df8e0ff9f",
-    "scan_status": "FINISHED",
+    "scan_status": "finished",
     "score": 1,
-    "sharedLink": "https://bbs.ptcloud.ru/shared/dee4Lyx",
-    "report_path": "/path/to/report/dir/20230825_182339_staging_example_com.ru.html",
+    "sharedLink": null,
+    "report_path": "/reports/20230825_182339_staging_example_com.ru.html",
     "vulns": {
         "issue_groups": [
-            {
-                "severity": "low",
-                "category": "sensitive_data",
-                "group_title": "server_software_version_disclosure",
-                "vulns": [
-                    {
-                        "url": "http://staging.example.com/"
-                    },
-                    {
-                        "url": "http://staging.example.com/upload.php"
-                    }
-                ]
-            },
             {
                 "severity": "high",
                 "category": "insecure_design",
                 "group_title": "fileupload",
-                "vulns": [
-                    {
-                        "url": "http://staging.example.com/upload.php"
-                    }
-                ]
-            },
-            {
-                "severity": "medium",
-                "category": "cryptography",
-                "group_title": "no_https_scheme",
-                "vulns": [
-                    {
-                        "url": "https://staging.example.com/"
-                    }
-                ]
+                "vulns": [{"url": "http://staging.example.com/upload.php"}]
             }
         ],
         "error_page_groups": [
             {
                 "group_title": "404",
                 "category": "tech_info",
-                "vulns": [
-                    {
-                        "url": "http://staging.example.com/cgi-bin/"
-                    }
-                ]
-            },
-            {
-                "group_title": "501",
-                "category": "tech_info",
-                "vulns": [
-                    {
-                        "url": "http://staging.example.com/"
-                    }
-                ]
+                "vulns": [{"url": "http://staging.example.com/cgi-bin/"}]
             }
         ],
         "cve_groups": [
             {
                 "category": "cve",
                 "group_title": "Apache 2.4.43",
-                "vulns": [
-                    {
-                        "cve_id": "CVE-2021-26691",
-                        "vector": "(CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H)"
-                    },
-                    {
-                        "cve_id": "CVE-2020-9490",
-                        "vector": "(CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H)"
-                    }
-                ]
+                "vulns": [{"cve_id": "CVE-2021-26691", "vector": "(CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H)"}]
             }
-        ]
+        ],
+        "trending_groups": []
     },
     "errors": null
 }
 ```
 
-Example output for `--target-file` option (with `--no-wait` option provided and without shared link generation):
+| Field | Value |
+| ----- | ----- |
+| `scan_status` | `finished`, `stopped` or `in_progress` |
+| `score` | from 1 (worst) to 10; `null` if not known yet |
+| `sharedLink` | link for viewing without an account, with `--shared-link` |
+| `report_path` | saved report file, with `--report-dir` |
+| `vulns` | `null` with `--no-wait` |
+| `errors` | `null` or a list of `short_info`, `message` and `json` with the server answer |
 
-```json
-[
-    {
-        "target_url": "http://first.example.com/",
-        "target_uuid": "ccb7de77-ff51-464d-bf25-7ebcfe0403d6",
-        "url": "https://bbs.ptcloud.ru/sites/ccb7de77-ff51-464d-bf25-7ebcfe0403d6/scans/d1b06ccb-3d56-46e6-9826-b53df8e0ff9f",
-        "scan_status": "IN_PROGRESS",
-        "score": null,
-        "sharedLink": null,
-        "report_path": null,
-        "vulns": null,
-        "errors": null
-    },
-    {
-        "target_url": "http://second.example.com/",
-        "target_uuid": "cce4cf46-1edf-443c-ae57-5b2abc8703bd",
-        "url": "https://bbs.ptcloud.ru/sites/d04df6be-6aa2-47a5-bb06-cabada4e41d3/scans/50d5cc1f-1dbc-4768-bb23-5dc303f00e87",
-        "scan_status": "IN_PROGRESS",
-        "score": null,
-        "sharedLink": null,
-        "report_path": null,
-        "vulns": null,
-        "errors": null
-    },
-    {
-        "target_url": "http://third.example.com/",
-        "target_uuid": "cbb3971e-3a22-40b9-8d43-aceca9bc4b19",
-        "url": "https://bbs.ptcloud.ru/sites/39598b70-c704-4882-918d-c59f09e8bd7e/scans/d8dd5e74-8313-4e24-86bf-31a4fdd03c51",
-        "scan_status": "IN_PROGRESS",
-        "score": null,
-        "sharedLink": null,
-        "report_path": null,
-        "vulns": null,
-        "errors": null
-    }
-]
-```
+| Exit code | Meaning |
+| --------- | ------- |
+| `0` | success |
+| `1` | scan or server error, see `errors` |
+| `2` | wrong options |
+| `3` | the score is below `--fail-under-score` |
 
-In case an error occurs, the tool returns non-zero exit code and prints error log messages to `stderr`:
+## Authentication on the target
+
+The file for `--auth-data` has `KEY=VALUE` lines:
 
 ```
-2021-12-03 13:24:52,517 ERROR [root] BlackBox error: the scan did not succeed, see UI for the error reason: http://bbs.ptcloud.ru/sites/ccb7de77-ff51-464d-bf25-7ebcfe0403d6/scans/d1b06ccb-3d56-46e6-9826-b53df8e0ff9f
+TYPE=htmlAutoForm
+USERNAME=scanner
+FORM_URL=http://staging.example.com/login/
+SUCCESS_STRING=My profile
 ```
 
-## Bugs and Issues
+| `TYPE` | Required keys | Optional keys |
+| ------ | --- | --- |
+| `httpBasic` | `USERNAME`, `PASSWORD` | `TEST_STRING` |
+| `htmlAutoForm` | `USERNAME`, `PASSWORD`, `FORM_URL`, `SUCCESS_STRING` | `SUCCESS_URL` |
+| `htmlFormBased` | `FORM_URL`, `FORM_X_PATH`, `USERNAME_FIELD`, `USERNAME`, `PASSWORD_FIELD`, `PASSWORD`, `REGEXP_OF_SUCCESS` | `SUBMIT_VALUE`, `SUCCESS_URL` |
+| `rawCookie` | `COOKIES`, `SUCCESS_URL`, `REGEXP_OF_SUCCESS` | |
+| `apiKey` | `PLACE`, `NAME`, `VALUE`, `SUCCESS_URL` | `SUCCESS_STRING` |
+| `bearer` | `TOKEN`, `SUCCESS_URL` | `SUCCESS_STRING` |
 
-To report a problem related to the tool, please create a new issue.
+- `FORM_X_PATH`, `USERNAME_FIELD`, `PASSWORD_FIELD`, `SUBMIT_VALUE`: XPath of the form, IDs of its fields and of the submit button.
+- `SUCCESS_URL`: page that is opened after signing in. `SUCCESS_STRING`, `TEST_STRING`, `REGEXP_OF_SUCCESS`: text or regular expression that proves the sign-in.
+- `COOKIES`: cookies separated by `;`.
+- `PLACE`: `COOKIE`, `HEADER` or `QUERY`; `NAME`: name of the cookie, header or query parameter.
 
-## Terms
+Keep secrets out of the file: the variables `AUTH_PASSWORD`, `AUTH_TOKEN` and `AUTH_API_KEY_VALUE` replace the keys `PASSWORD`, `TOKEN` and `VALUE`. Set only the one that the type needs, an extra key is an error.
 
-For BlackBox terms of use, see [BlackBox License](https://bbs.ptcloud.ru/license).
+## Certificates and proxy
 
-## License
+- Certificates are verified with the system store. On Linux, `SSL_CERT_FILE` sets another CA file.
+- A certificate without the server host name, like the default one of an on-premise installation, can only be used with `--ignore-ssl`.
+- `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are supported, including `socks5://`.
 
-For the tool licensing terms, see [LICENSE](LICENSE) file.
+## Migration from the Python version
+
+Replace `python main.py` with `blackbox-ci`. Options, environment variables, report fields and exit codes are the same, except:
+
+- The JSON report is printed without spaces after `:` and `,`, and non-ASCII characters are not escaped.
+- `vulns` has a new field `trending_groups` in the same format as `issue_groups`. Earlier these vulnerabilities were left out.
+- `scan_status` is in lower case for all servers. The script for 2.8 printed `FINISHED`.
+- An empty option value, e.g. `--target-url ""`, means "not set". Earlier an empty target URL ended with exit code `0` without a scan.
+- The default port is ignored when a site is searched by URL, also for `example.com:80`.
+- Blank lines in `--target-file` are skipped, targets are scanned in the file order.
+- Failures that ended with a traceback, e.g. a wrong UUID, are now in the `errors` field of the report.
+- Proxy variables apply to all requests, not only to the first connection check.
+- Certificates are verified with the system store and not with the one bundled with Python packages.
+
+## Development
+
+`make check` runs the tests. Read [specs](specs/INDEX.md) before changing the behavior.
+
+To report a problem, create an issue. For BlackBox terms of use, see [BlackBox License](https://bbs.ptcloud.ru/license); for the tool, see [LICENSE](LICENSE).
